@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CityFlow AI — Tender & Maps</title>
+    
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=Tektur:wght@500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    
+    <style>
+        :root {
+            --navy-900: #10263e; --navy-700: #1e3d63; --accent: #ff8f32;
+            --paper: #ffffff; --ink: #1c2734; --muted: #5f6f82;
+            --ok: #1d9f7a; --warn: #d99a1f; --bad: #c84545;
+            --shadow: 0 16px 36px rgba(16, 38, 62, 0.12);
+            --radius-lg: 20px; --radius-md: 14px;
+        }
+
+        body { margin: 0; font-family: "IBM Plex Sans", sans-serif; background: #f6f9fd; }
+        .topbar { background: var(--navy-900); color: white; padding: 12px 20px; position: sticky; top: 0; z-index: 1000; }
+        .topbar-inner { max-width: 1200px; margin: 0 auto; display: flex; justify-content: space-between; align-items: center; }
+        
+        .container { max-width: 1200px; margin: 24px auto; padding: 0 20px; }
+        .panel { background: var(--paper); border-radius: var(--radius-lg); padding: 24px; box-shadow: var(--shadow); margin-bottom: 24px; }
+        
+        .hidden { display: none !important; }
+        .btn { padding: 10px 18px; border-radius: 12px; border: none; cursor: pointer; font-weight: 600; transition: 0.2s; margin: 5px 0; }
+        .btn-primary { background: var(--accent); color: white; }
+        .btn-ok { background: var(--ok); color: white; }
+        .btn-bad { background: var(--bad); color: white; }
+        .btn-warn { background: var(--warn); color: white; }
+
+        .request-card { border: 1px solid #e3ebf5; border-radius: var(--radius-md); padding: 20px; margin-bottom: 16px; background: #fff; }
+        .badge-ai { background: #f0f7ff; color: #007bff; border: 1px solid #d0e3ff; padding: 4px 8px; border-radius: 8px; font-size: 12px; font-weight: 700; }
+        
+        #map { height: 400px; width: 100%; border-radius: 15px; border: 1px solid #dbe6f3; margin-bottom: 20px; }
+        
+        .photo-preview { width: 100%; max-height: 250px; object-fit: cover; border-radius: 12px; margin: 10px 0; }
+        
+        input, select, textarea { width: 100%; padding: 12px; border: 1px solid #dbe6f3; border-radius: 10px; margin-top: 6px; box-sizing: border-box; }
+        .bid-box { background: #f8fbff; padding: 15px; border-radius: 10px; border: 1px dashed #abc; margin-top: 10px; }
+        
+        .akimat-comment { background: #fff9e6; padding: 10px; border-left: 4px solid var(--warn); border-radius: 4px; margin: 10px 0; font-style: italic; }
+    </style>
+</head>
+<body>
+
+    <header class="topbar">
+        <div class="topbar-inner">
+            <div style="display:flex; align-items:center; gap:12px;">
+                <div style="background:var(--accent); padding:8px; border-radius:8px; font-weight:bold;">SF</div>
+                <strong>CityFlow: Tender Map</strong>
+            </div>
+            <div style="display:flex; gap:10px; align-items:center;">
+                <span id="user-display"></span>
+                <button id="btn-logout" class="btn btn-bad hidden" style="padding:5px 10px;">Выйти</button>
+            </div>
+        </div>
+    </header>
+
+    <main class="container">
+        <section id="view-login" class="panel" style="max-width:400px; margin:auto;">
+            <h2>Вход</h2>
+            <input type="password" id="login-iin" placeholder="ИИН">
+            <input type="text" id="login-name" placeholder="Имя">
+            <button onclick="App.login()" class="btn btn-primary" style="width:100%">Войти</button>
+        </section>
+
+        <section id="map-panel" class="panel hidden">
+            <h3>Карта заявок города Семей</h3>
+            <div id="map"></div>
+        </section>
+
+        <section id="view-citizen" class="role-view hidden">
+            <div class="panel">
+                <h3>Создать обращение</h3>
+                <input type="text" id="req-address" placeholder="Адрес">
+                <select id="req-category">
+                    <option value="Дороги">Дороги</option>
+                    <option value="Освещение">Освещение</option>
+                    <option value="ЖКХ">ЖКХ</option>
+                </select>
+                <textarea id="req-description" placeholder="Описание проблемы"></textarea>
+                <input type="file" id="req-photo" accept="image/*">
+                <button onclick="App.createRequest()" class="btn btn-primary" style="width:100%; margin-top:10px;">Отправить на анализ ИИ</button>
+            </div>
+            <div id="citizen-list"></div>
+        </section>
+
+        <section id="view-admin" class="role-view hidden">
+            <div class="panel">
+                <h2>Рассмотрение заявок (Акимат)</h2>
+                <div id="admin-feed"></div>
+            </div>
+        </section>
+
+        <section id="view-worker" class="role-view hidden">
+            <div class="panel">
+                <h2>Доступные тендеры</h2>
+                <div id="worker-feed"></div>
+            </div>
+        </section>
+    </main>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+        const App = {
+            state: {
+                user: null,
+                requests: JSON.parse(localStorage.getItem('city_tender_db')) || [],
+                map: null,
+                markers: []
+            },
+
+            init: function() {
+                const saved = localStorage.getItem('city_user');
+                if (saved) { this.state.user = JSON.parse(saved); this.enterRole(); }
+            },
+
+            login: function() {
+                const iin = document.getElementById('login-iin').value;
+                const name = document.getElementById('login-name').value;
+                let role = (iin === '999999999999') ? 'admin' : (iin === '222222222222' ? 'worker' : 'citizen');
+                this.state.user = { iin, name, role };
+                localStorage.setItem('city_user', JSON.stringify(this.state.user));
+                this.enterRole();
+            },
+
+            enterRole: function() {
+                document.getElementById('view-login').classList.add('hidden');
+                document.getElementById('map-panel').classList.remove('hidden');
+                document.querySelectorAll('.role-view').forEach(el => el.classList.add('hidden'));
+                document.getElementById('view-' + this.state.user.role).classList.remove('hidden');
+                document.getElementById('user-display').textContent = this.state.user.name;
+                document.getElementById('btn-logout').classList.remove('hidden');
+                
+                this.initMap();
+                this.render();
+            },
+
+            initMap: function() {
+                if (this.state.map) return;
+                this.state.map = L.map('map').setView([50.4111, 80.2274], 12);
+                L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(this.state.map);
+                this.updateMarkers();
+            },
+
+            updateMarkers: function() {
+                this.state.markers.forEach(m => this.state.map.removeLayer(m));
+                this.state.requests.forEach(r => {
+                    const m = L.marker([50.4111 + (Math.random()-0.5)*0.05, 80.2274 + (Math.random()-0.5)*0.05])
+                               .addTo(this.state.map)
+                               .bindPopup(`<b>${r.address}</b><br>Статус: ${r.status}`);
+                    this.state.markers.push(m);
+                });
+            },
+
+            createRequest: function() {
+                const file = document.getElementById('req-photo').files[0];
+                const reader = new FileReader();
+                reader.onloadend = () => {
+                    const aiPrice = Math.floor(Math.random() * 50000) + 10000;
+                    const newReq = {
+                        id: Date.now(),
+                        author: this.state.user.name,
+                        iin: this.state.user.iin,
+                        address: document.getElementById('req-address').value,
+                        category: document.getElementById('req-category').value,
+                        desc: document.getElementById('req-description').value,
+                        photo: reader.result,
+                        aiPrice: aiPrice,
+                        status: 'рассматривается',
+                        comment: '',
+                        bids: []
+                    };
+                    this.state.requests.unshift(newReq);
+                    this.save();
+                };
+                if(file) reader.readAsDataURL(file);
+            },
+
+            // Действия Акима
+            updateStatus: function(id, newStatus) {
+                const comm = document.getElementById(`comm-${id}`).value;
+                const req = this.state.requests.find(r => r.id === id);
+                req.status = newStatus;
+                req.comment = comm;
+                this.save();
+            },
+
+            // Предложение от Подрядчика
+            submitBid: function(id) {
+                const price = document.getElementById(`bid-price-${id}`).value;
+                const time = document.getElementById(`bid-time-${id}`).value;
+                const crew = document.getElementById(`bid-crew-${id}`).value;
+                
+                const req = this.state.requests.find(r => r.id === id);
+                req.bids.push({
+                    worker: this.state.user.name,
+                    price, time, crew
+                });
+                this.save();
+                alert('Ваше предложение отправлено на рассмотрение!');
+            },
+
+            save: function() {
+                localStorage.setItem('city_tender_db', JSON.stringify(this.state.requests));
+                this.updateMarkers();
+                this.render();
+            },
+
+            render: function() {
+                const reqs = this.state.requests;
+                const role = this.state.user.role;
+
+                const card = (r) => `
+                    <div class="request-card">
+                        <span class="badge-ai">🤖 Прогноз ИИ: ${r.aiPrice} ₸</span>
+                        <div style="float:right; font-weight:bold; color:var(--accent)">${r.status.toUpperCase()}</div>
+                        <img src="${r.photo}" class="photo-preview">
+                        <h4>${r.address}</h4>
+                        <p>${r.desc}</p>
+                        ${r.comment ? `<div class="akimat-comment"><b>Акимат:</b> ${r.comment}</div>` : ''}
+                        
+                        ${role === 'admin' ? `
+                            <textarea id="comm-${r.id}" placeholder="Комментарий акима...">${r.comment}</textarea>
+                            <div style="display:flex; gap:5px;">
+                                <button onclick="App.updateStatus(${r.id}, 'одобрено')" class="btn btn-ok">Одобрить</button>
+                                <button onclick="App.updateStatus(${r.id}, 'рассматривается')" class="btn btn-warn">Рассматривается</button>
+                                <button onclick="App.updateStatus(${r.id}, 'отказ')" class="btn btn-bad">Отказ</button>
+                            </div>
+                            <div style="margin-top:10px;">
+                                <b>Предложения от подрядчиков (${r.bids.length}):</b>
+                                ${r.bids.map(b => `<div style="font-size:13px; border-bottom:1px solid #eee;">
+                                    ${b.worker}: ${b.price}₸, ${b.time} дней, бригада: ${b.crew} чел.
+                                </div>`).join('')}
+                            </div>
+                        ` : ''}
+
+                        ${role === 'worker' && r.status === 'одобрено' ? `
+                            <div class="bid-box">
+                                <strong>Ваше предложение:</strong>
+                                <input type="number" id="bid-price-${r.id}" placeholder="Ваша цена (₸)">
+                                <input type="text" id="bid-time-${r.id}" placeholder="Срок (дней)">
+                                <input type="number" id="bid-crew-${r.id}" placeholder="Человек в бригаде">
+                                <button onclick="App.submitBid(${r.id})" class="btn btn-ok" style="width:100%">Подать заявку на тендер</button>
+                            </div>
+                        ` : ''}
+                    </div>
+                `;
+
+                if(role === 'citizen') document.getElementById('citizen-list').innerHTML = reqs.filter(r => r.iin === this.state.user.iin).map(card).join('');
+                if(role === 'admin') document.getElementById('admin-feed').innerHTML = reqs.map(card).join('');
+                if(role === 'worker') document.getElementById('worker-feed').innerHTML = reqs.filter(r => r.status === 'одобрено').map(card).join('');
+            },
+
+            logout: function() {
+                localStorage.removeItem('city_user');
+                location.reload();
+            }
+        };
+
+        App.init();
+    </script>
+</body>
+</html>
